@@ -357,13 +357,18 @@ struct BirthdayImportView: View {
                     }
                 }
             }
-            .disabled(isImporting)
+            .ruleApplyWaiting(isImporting)
             .navigationTitle(L10n.text("匯入生日", "Import Birthdays"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.text("取消", "Cancel")) { dismiss() }
-                        .disabled(isImporting)
+                if isImporting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        RuleApplyProgress(operation: .importBirthdays)
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.text("取消", "Cancel")) { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.text("匯入", "Import"), action: performImport)

@@ -26,6 +26,57 @@ let requiredFieldTint = readableTint(light: 0x995357, dark: 0xD79599)
 private let paper = Color(uiColor: .systemGroupedBackground)
 private let card = Color(uiColor: .secondarySystemGroupedBackground)
 
+/// Shared by pages that write rule changes, not by read-only checks or previews.
+struct RuleApplyProgress: View {
+    enum Operation {
+        case apply, remove, importBirthdays
+
+        var title: String {
+            switch self {
+            case .apply: L10n.text("正在套用…", "Applying…")
+            case .remove: L10n.text("正在移除…", "Removing…")
+            case .importBirthdays: L10n.text("正在匯入…", "Importing…")
+            }
+        }
+    }
+
+    var operation: Operation = .apply
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(operation.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            ProgressView()
+                .progressViewStyle(.circular)
+                .controlSize(.small)
+                .tint(.secondary)
+                .accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(operation.title)
+        .accessibilityIdentifier("rule-apply-progress")
+    }
+}
+
+extension View {
+    func ruleApplyWaiting(_ active: Bool) -> some View {
+        self
+            .disabled(active)
+            .allowsHitTesting(!active)
+            .accessibilityHidden(active)
+            .saturation(active ? 0 : 1)
+            .overlay {
+                if active {
+                    Color(uiColor: .systemBackground).opacity(0.52)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 private func uniqueNames(_ names: [String]) -> [String] {
     var seen = Set<String>()
     return names.filter { seen.insert($0).inserted }
@@ -786,6 +837,7 @@ private struct RulesHome: View {
         }
     }
 
+    @State private var applyingRuleID: UUID?
     @State private var padGroup = PadGroup.all
     @State private var padExitRequests = PassthroughSubject<PadExitRequest, Never>()
     private var usesPadLayout: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -797,6 +849,7 @@ private struct RulesHome: View {
                     HStack(spacing: 0) {
                         padSidebar
                             .frame(width: min(248, max(112, proxy.size.width * 0.30)))
+                            .ruleApplyWaiting(applyingRuleID != nil)
                         Divider()
                         homeNavigation
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -995,6 +1048,10 @@ private struct RulesHome: View {
                                    frozenReason: calendar.hasFullAccess ? (freezeReason(rule.id) ?? pendingReason(rule.id)) : CalendarIntegrationError.denied.localizedDescription,
                                    hiddenRuleIDs: calendar.hasFullAccess && hideFrozen ? Set(snapshot.rules.filter { freezeReason($0.id) != nil }.map(\.id)) : [],
                                    padExitRequests: usesPadLayout ? padExitRequests : nil,
+                                   onApplying: { id, active in
+                                       if active { applyingRuleID = id }
+                                       else if applyingRuleID == id { applyingRuleID = nil }
+                                   },
                                    thawTitle: nil,
                                    onThaw: !calendar.hasFullAccess || freezeReason(rule.id) == nil ? nil : { freezeReview = rule }) { child, isNew in
                             path.append(.edit(child, isNew: isNew))
@@ -1260,7 +1317,8 @@ private struct RulesHome: View {
     }
 
     private func requestPadGroupSwitch(_ group: PadGroup) {
-        guard deletingRuleOnThisDevice == nil, group != padGroup || !path.isEmpty else { return }
+        guard applyingRuleID == nil, deletingRuleOnThisDevice == nil,
+              group != padGroup || !path.isEmpty else { return }
         let finish = {
             padGroup = group
             path.removeAll()
@@ -2988,6 +3046,7 @@ private struct RuleEditor: View {
     @State private var padExitFinish: (() -> Void)?
     @State private var padChild: (rule: Rule, isNew: Bool)?
     let padExitRequests: PassthroughSubject<PadExitRequest, Never>?
+    let onApplying: (UUID, Bool) -> Void
     @State private var exitAction: ExitAction?
     private enum ExitAction { case apply, discard }
     @State private var operationError: String?
@@ -3031,7 +3090,8 @@ private struct RuleEditor: View {
          rereadDeletion: @escaping () async -> Void,
          onDelete: @escaping (UUID, BatchRemovalPreview) async throws -> Void,
          onSaveAppearance: @escaping (UUID, RuleAppearance) async throws -> Bool,
-         frozenReason: String?, hiddenRuleIDs: Set<UUID>, padExitRequests: PassthroughSubject<PadExitRequest, Never>? = nil, thawTitle: String?, onThaw: (() -> Void)?,
+         frozenReason: String?, hiddenRuleIDs: Set<UUID>, padExitRequests: PassthroughSubject<PadExitRequest, Never>? = nil,
+         onApplying: @escaping (UUID, Bool) -> Void, thawTitle: String?, onThaw: (() -> Void)?,
          onOpenChild: @escaping (Rule, Bool) -> Void) {
         let isFresh = isNew && !allRules.contains { $0.id == initial.id }
         self.isFreshRule = isFresh
@@ -3067,6 +3127,7 @@ private struct RuleEditor: View {
         self.thawTitle = thawTitle
         self.hiddenRuleIDs = hiddenRuleIDs
         self.padExitRequests = padExitRequests
+        self.onApplying = onApplying
         self.onThaw = onThaw
         self.onOpenChild = onOpenChild
     }
@@ -3301,7 +3362,6 @@ private struct RuleEditor: View {
         .onChange(of: rule.suggestedCategory(prefill: prefilledCategory)) { _, suggestion in
             if followsSuggestedCategory { rule.category = suggestion ?? "" }
         }
-        .disabled(applying)
         .safeAreaInset(edge: .top) {
             if let frozenReason {
                 HStack {
@@ -3313,6 +3373,7 @@ private struct RuleEditor: View {
                 }.font(.footnote).padding().background(.regularMaterial)
             }
         }
+        .ruleApplyWaiting(applying)
         .navigationTitle(editorTitle)
         .onChange(of: rule) { _, _ in
             if hasUnsavedChanges { eventPreviewExpanded = true }
@@ -3341,9 +3402,11 @@ private struct RuleEditor: View {
                 request.finish()
             }
         }
-        .navigationBarBackButtonHidden(hasUnsavedChanges)
+        .navigationBarBackButtonHidden(hasUnsavedChanges || applying)
         .toolbar {
-            if hasUnsavedChanges {
+            if applying {
+                ToolbarItem(placement: .topBarLeading) { RuleApplyProgress() }
+            } else if hasUnsavedChanges {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         guard !applying, !showingDeletion, !pendingDiscard else { return }
@@ -3472,11 +3535,16 @@ private struct RuleEditor: View {
             return
         }
         applying = true
+        let applyingID = rule.id
+        onApplying(applyingID, true)
         var submitted = rule
         submitted.target = destinationID
         let old = compareBaseline
         Task { @MainActor in
-            defer { applying = false }
+            defer {
+                applying = false
+                onApplying(applyingID, false)
+            }
             do {
                 let saved = try await onApply(submitted, old)
                 rule = saved

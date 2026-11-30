@@ -313,13 +313,18 @@ struct BatchActionsView: View {
                     }
                 }
             }
-            .disabled(isCommitting)
+            .ruleApplyWaiting(isCommitting)
             .navigationTitle(L10n.text("批次調整", "Batch Edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.text("取消", "Cancel")) { dismiss() }
-                        .disabled(isCommitting)
+                if isCommitting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        RuleApplyProgress(operation: removalMode ? .remove : .apply)
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(L10n.text("取消", "Cancel")) { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L10n.text("套用", "Apply"), action: beginConfirmation)
