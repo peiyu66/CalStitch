@@ -116,6 +116,15 @@ enum RelativePosition: String, CaseIterable, Identifiable, Codable {
         case .after: L10n.text(rawValue, "After")
         }
     }
+
+    func editorTitle(parentTitle: String, offsetDays: Int) -> String {
+        let days = offsetDays == 1 ? "1 day" : "\(offsetDays) days"
+        switch self {
+        case .before: return L10n.text("\(parentTitle)前\(offsetDays)天", "\(days) before \(parentTitle)")
+        case .same: return L10n.text("\(parentTitle)當天", "Same day as \(parentTitle)")
+        case .after: return L10n.text("\(parentTitle)後\(offsetDays)天", "\(days) after \(parentTitle)")
+        }
+    }
 }
 
 struct Rule: Hashable, Identifiable, Codable {
@@ -3126,11 +3135,13 @@ private struct RuleEditor: View {
     private var editorTitle: String {
         let isNew = baseline == nil
         let defaultTitle = isNew ? L10n.text("新增規則", "New Rule") : L10n.text("編輯規則", "Edit Rule")
+        if rule.parent != nil {
+            guard let parent else { return defaultTitle }
+            return rule.position.editorTitle(parentTitle: parent.displayName, offsetDays: rule.offsetDays)
+        }
         guard !isNew || hasUnsavedChanges else { return defaultTitle }
         guard rule.interval > 0 else { return defaultTitle }
-        if rule.parent != nil {
-            guard parent != nil else { return defaultTitle }
-        } else if rule.kind == .solar {
+        if rule.kind == .solar {
             guard SolarTerms.names.contains(rule.date) else { return defaultTitle }
         }
         return rule.homeRecurrenceCaption
