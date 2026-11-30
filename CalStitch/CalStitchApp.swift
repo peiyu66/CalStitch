@@ -162,6 +162,23 @@ struct Rule: Hashable, Identifiable, Codable {
     var birthdaySource: BirthdayImportSource? = nil
     var birthdayMatchToken: String? = nil
     var appearance: RuleAppearance? = nil
+    // Missing on existing rules: keep following the direct parent.
+    var usesOwnCalendar: Bool? = nil
+
+    var followsParentCalendar: Bool { parent != nil && usesOwnCalendar != true }
+
+    static func inheritedCalendarTargets(from edited: Rule, rules: [Rule]) -> [UUID: String] {
+        let children = Dictionary(grouping: rules, by: \.parent)
+        var targets = [edited.id: edited.target]
+        var pending = [edited.id]
+        while let parentID = pending.popLast() {
+            for child in children[parentID, default: []] where child.followsParentCalendar && targets[child.id] == nil {
+                targets[child.id] = edited.target
+                pending.append(child.id)
+            }
+        }
+        return targets
+    }
 
     var displayName: String { name.isEmpty ? L10n.text("未命名規則", "Untitled Rule") : name }
     var displayAppearance: RuleAppearance { appearance ?? .init() }
@@ -2145,15 +2162,14 @@ private struct RulesHome: View {
         }
         if let parent = snapshot.rules.first(where: { $0.id == rule.parent }) {
             guard parent.hasApplied else { throw RuleOperationError(L10n.text("請先套用依據規則。", "Apply the parent rule first.")) }
-            let existing = snapshot.rules.first { $0.id == rule.id }
-            rule.target = existing?.hasApplied == true ? (existing?.target ?? "") : parent.target
+            if rule.followsParentCalendar { rule.target = parent.target }
             rule.category = parent.category
             rule.subcategory = parent.subcategory
         }
         guard !rule.target.isEmpty else { throw RuleOperationError(L10n.text("目的行事曆為必填。請返回規則主頁，先連接行事曆並選擇目的地。", "A destination calendar is required. Return to the rule, connect Calendar, and choose a destination.")) }
         let saved = snapshot.rules.first { $0.id == rule.id }
         let movingCalendar = saved?.hasApplied == true && saved?.target != rule.target
-        if movingCalendar && (!mayMoveCalendar || rule.parent != nil) {
+        if movingCalendar && !mayMoveCalendar {
             throw RuleOperationError(L10n.text("這條規則已套用，不能更換目的行事曆。", "This rule has already been applied. Its destination calendar cannot be changed."))
         }
         rule.hasApplied = true
@@ -2171,17 +2187,18 @@ private struct RulesHome: View {
                 pending.append(child.id)
             }
         }
-        var moves: [UUID: CalendarMove] = [:]
         if movingCalendar { try assertWritable(branchIDs, eventRuleIDs: branchIDs) }
+        let destinations = movingCalendar ? Rule.inheritedCalendarTargets(from: rule, rules: rules) : [:]
+        var moves: [UUID: CalendarMove] = [:]
         let baseline = Dictionary(uniqueKeysWithValues: snapshot.rules.map { ($0.id, $0) })
         for index in rules.indices where branchIDs.contains(rules[index].id) {
             rules[index].category = rule.category
             rules[index].subcategory = rule.subcategory
-            if movingCalendar {
-                if let old = baseline[rules[index].id], old.hasApplied, old.target != rule.target {
-                    moves[old.id] = .init(source: old.target, destination: rule.target)
+            if let destination = destinations[rules[index].id] {
+                if let old = baseline[rules[index].id], old.hasApplied, old.target != destination {
+                    moves[old.id] = .init(source: old.target, destination: destination)
                 }
-                rules[index].target = rule.target
+                rules[index].target = destination
             }
         }
 
@@ -3094,8 +3111,9 @@ private struct RuleEditor: View {
         return categoryCalendarPresets(rules: allRules, destinations: calendar.destinations)[trimmedCategory] ?? ""
     }
     private var destinationID: String {
+        if let parent { return rule.followsParentCalendar ? parent.target : rule.target }
         if rule.hasApplied { return rule.target }
-        return parent?.target ?? (followsCategoryDestination ? suggestedDestinationID : rule.target)
+        return followsCategoryDestination ? suggestedDestinationID : rule.target
     }
     private var previewRule: Rule {
         var submitted = rule
@@ -3104,7 +3122,6 @@ private struct RuleEditor: View {
     }
     private var hasDestination: Bool { calendar.destinations.contains { $0.id == destinationID && $0.isWritable } }
     private var canApply: Bool { frozenReason == nil && !applying && hasTitle && (parent != nil || !trimmedCategory.isEmpty) && hasDestination }
-    private var isDestinationLocked: Bool { parent != nil }
     private var chosenDestination: String {
         let id = destinationID
         if let destination = calendar.destinations.first(where: { $0.id == id }) {
@@ -3485,7 +3502,7 @@ private struct RuleEditor: View {
                             try await calendar.connectCalendars()
                             #if targetEnvironment(simulator)
                             let writable = calendar.destinations.filter(\.isWritable)
-                            if !isDestinationLocked, destinationID.isEmpty, writable.count == 1 {
+                            if parent == nil, destinationID.isEmpty, writable.count == 1 {
                                 followsCategoryDestination = false
                                 rule.target = writable[0].id
                             }
@@ -3504,7 +3521,7 @@ private struct RuleEditor: View {
                 .disabled(connecting)
                 .accessibilityIdentifier("connect-calendar")
             }
-            if isDestinationLocked || calendar.destinations.isEmpty {
+            if calendar.destinations.isEmpty {
                 LabeledContent {
                     Text(chosenDestination)
                 } label: {
@@ -3514,8 +3531,13 @@ private struct RuleEditor: View {
             } else {
                 CalendarDestinationField(title: L10n.text("指定行事曆（必填）", "Destination Calendar (required)"), selectedTitle: chosenDestination,
                                          selectedID: destinationID, isValid: hasDestination,
-                                         destinations: calendar.destinations) {
+                                         destinations: calendar.destinations,
+                                         followParent: parent.map { parent in
+                                             { rule.usesOwnCalendar = nil; rule.target = parent.target }
+                                         },
+                                         isFollowingParent: rule.followsParentCalendar) {
                     followsCategoryDestination = false
+                    if parent != nil { rule.usesOwnCalendar = true }
                     rule.target = $0
                 }
                     .accessibilityIdentifier("rule-destination")
@@ -4241,17 +4263,26 @@ struct CalendarDestinationField: View {
     let selectedID: String
     let isValid: Bool
     let destinations: [CalendarDestination]
+    var followParent: (() -> Void)? = nil
+    var isFollowingParent = false
     let select: (String) -> Void
 
     var body: some View {
         Menu {
+            if let followParent {
+                Button(action: followParent) {
+                    let title = L10n.text("跟隨父規則", "Follow Parent Rule")
+                    if isFollowingParent { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
             let writable = destinations.filter(\.isWritable)
             let readOnly = destinations.filter { !$0.isWritable }
             if !writable.isEmpty {
                 Section(L10n.text("可寫入", "Writable")) {
                     ForEach(writable) { destination in
                         Button { select(destination.id) } label: {
-                            if destination.id == selectedID {
+                            if destination.id == selectedID && !isFollowingParent {
                                 Label(destination.displayTitle, systemImage: "checkmark")
                             } else {
                                 Text(destination.displayTitle)

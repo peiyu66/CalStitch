@@ -36,6 +36,75 @@ private struct LegacyRuleLedger: Codable {
 }
 
 @main struct Harness {
+    @MainActor static func childCalendarContract(directory: URL) async throws {
+        let transport = MemoryTransport()
+        let a = RuleCloudSync(transport: transport, stateURL: directory.appendingPathComponent("calendar-a"))
+        let b = RuleCloudSync(transport: transport, stateURL: directory.appendingPathComponent("calendar-b"))
+        var root = Rule(name: "Root", kind: .gregorian, date: "", category: "Fixture")
+        root.target = "root-new"
+        let inherited = Rule(name: "Inherited", kind: .gregorian, date: "", category: "Fixture", parent: root.id)
+        var own = Rule(name: "Own", kind: .gregorian, date: "", category: "Fixture", parent: root.id)
+        own.usesOwnCalendar = true
+        own.target = "own-new"
+        let inheritedGrandchild = Rule(name: "Inherited Grandchild", kind: .gregorian, date: "", category: "Fixture", parent: inherited.id)
+        let ownGrandchild = Rule(name: "Own Grandchild", kind: .gregorian, date: "", category: "Fixture", parent: own.id)
+        let all = [root, ownGrandchild, inheritedGrandchild, own, inherited]
+        precondition(Rule.inheritedCalendarTargets(from: root, rules: all) == [
+            root.id: "root-new", inherited.id: "root-new", inheritedGrandchild.id: "root-new"
+        ])
+        precondition(Rule.inheritedCalendarTargets(from: own, rules: all) == [
+            own.id: "own-new", ownGrandchild.id: "own-new"
+        ])
+
+        let base = try await a.refresh()!
+        let rootEnvelope = CloudRuleEnvelope(rule: root, destination: nil, prior: [])
+        let seed = try await a.migrate([rootEnvelope], in: base)
+        precondition(seed.ledger.schema == 1)
+        let other = Rule(name: "Other", kind: .gregorian, date: "", category: "Fixture")
+        let olderWrite = CloudRuleOperation(owner: b.deviceID, scope: [other.id],
+                                            upserts: [.init(rule: other, destination: nil, prior: [])], deletions: [])
+        let olderClaim = try await b.claim(olderWrite, localBefore: [], localAfter: [], in: seed)
+        let override = CloudRuleOperation(owner: a.deviceID, scope: [root.id, own.id],
+                                          upserts: [.init(rule: own, destination: nil, prior: [])], deletions: [])
+        do {
+            _ = try await a.claim(override, localBefore: [], localAfter: [], in: olderClaim)
+            fatalError("Introduced the new schema before an older owner's work finished")
+        } catch CloudRuleError.calendarChoiceNeedsIdleLedger {}
+        precondition(a.recoverableJournal(in: olderClaim) == nil)
+        let verifiedOlder = try await b.verifyOwnership(olderWrite.id, in: olderClaim)
+        try b.recordEventKitComplete(olderWrite.id, in: verifiedOlder)
+        let doneOlder = try await b.finish(olderWrite.id, in: verifiedOlder)
+        let claimed = try await a.claim(override, localBefore: [], localAfter: [], in: doneOlder)
+        precondition(claimed.ledger.schema == 3)
+        var staleWrite = olderWrite
+        staleWrite.id = UUID()
+        do {
+            _ = try await b.claim(staleWrite, localBefore: [], localAfter: [], in: doneOlder)
+            fatalError("Stale writer overwrote the compatibility barrier")
+        } catch CloudRuleError.conflict {}
+        let verified = try await a.verifyOwnership(override.id, in: claimed)
+        try a.recordEventKitComplete(override.id, in: verified)
+        let done = try await a.finish(override.id, in: verified)
+        precondition(done.ledger.schema == 3)
+        let wire = try JSONEncoder().encode(done.ledger)
+        let readBack = try JSONDecoder().decode(CloudRuleLedger.self, from: wire)
+        precondition(readBack.rules.first { $0.id == own.id }?.rule.usesOwnCalendar == true)
+        let legacy = try JSONDecoder().decode(LegacyRuleLedger.self, from: wire)
+        // Build 36 accepts schema 1, or schema 2 only while a calendar move is pending.
+        let build36RequiredSchema = legacy.pending.contains { $0.plan?.movedRuleIDs != nil } ? 2 : 1
+        precondition(legacy.schema != build36RequiredSchema)
+
+        own.usesOwnCalendar = nil
+        let revert = CloudRuleOperation(owner: a.deviceID, scope: [root.id, own.id],
+                                        upserts: [.init(rule: own, destination: nil, prior: [])], deletions: [])
+        let revertClaim = try await a.claim(revert, localBefore: [], localAfter: [], in: done)
+        precondition(revertClaim.ledger.schema == 3)
+        let verifiedRevert = try await a.verifyOwnership(revert.id, in: revertClaim)
+        try a.recordEventKitComplete(revert.id, in: verifiedRevert)
+        let reverted = try await a.finish(revert.id, in: verifiedRevert)
+        precondition(reverted.ledger.schema == 1 && reverted.ledger.rules.first { $0.id == own.id }?.rule.followsParentCalendar == true)
+    }
+
     @MainActor static func main() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CalStitchCloudFixture-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -49,6 +118,8 @@ private struct LegacyRuleLedger: Codable {
             _ = try await retired.groupOrder(accountID: "A")
             fatalError("Retired development order transport reached CloudKit")
         } catch CloudRuleError.developmentRetired {}
+
+        try await childCalendarContract(directory: directory)
         let transport = MemoryTransport()
         let orderTransport = MemoryTransport()
         let orderA = RuleCloudSync(transport: transport, stateURL: directory.appendingPathComponent("order-a"),
