@@ -89,13 +89,11 @@ No CalStitch account is required. Rule sync uses the user’s private iCloud dat
 
 - 編輯子規則時，頁首會顯示「立冬前3天」這類摘要。
 - 子規則可以跟隨父規則，也可以另選行事曆。若在 iPhone 和 iPad 都使用 CalStitch，請先更新兩台，再套用自選行事曆。
-- 單條套用、批次調整和生日匯入的進度提示更清楚。
 
 **English (U.S.) | What’s New**
 
 - See a live summary such as “3 days before Start of Winter” when editing a linked rule.
 - Linked rules can follow their parent’s calendar or use a different calendar. If you use CalStitch on both iPhone and iPad, update both before applying a separate calendar.
-- Clearer progress indicators when applying a rule, making batch changes, or importing birthdays.
 
 **App Review Notes 補充（英文草稿）**
 
