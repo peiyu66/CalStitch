@@ -79,9 +79,9 @@ No CalStitch account is required. Rule sync uses the user’s private iCloud dat
 - 確認正式 CloudKit、iPhone 和 iPad 裝置支援與審查資料一致，並補齊兩個平台的截圖。展示使用虛構聯絡人及測試行事曆。
 - 重新核對候選版的出口合規：18 版的問卷不直接沿用。候選版使用 CloudKit 與系統 CryptoKit SHA-256 產生生日比對碼，仍須依候選封存、Apple 要求與地區核對；不據此自行調整設定或地區。參見 [Apple：加密出口合規](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)。
 
-## 五、1.0.2（39）審查草稿（已新增供審查，未提交）
+## 五、1.0.2（40）審查草稿（已新增供審查，未提交）
 
-- 已確認商店版本 1.0.2、建置 39。候選源自已安裝的 1.0.1（39），只調整商店版號，未改功能。
+- 已確認商店版本 1.0.2、建置 40。39 因缺少原訂 37 的 iPad 工具列自然折行已撤回；40 補入折行修正，其餘功能不變。
 - 中文關鍵字：農曆生日,節氣,重複行程,週期,行事曆規則,紀念日,祭祀,閏月,排程
 - 英文關鍵字已含 `schedule`，不重複加入。
 
@@ -101,6 +101,6 @@ To test a separate calendar for a linked rule, use two writable test calendars. 
 
 **已做與待做**
 
-- 1.0.2（39）分發封存已核對 Bundle ID、版號、正式 CloudKit 及隱私權資訊清單，使用 SDK 27.2。App Store Connect 已處理並選入 39。
+- 1.0.2（40）分發封存已核對 Bundle ID、版號、正式 CloudKit 及隱私權資訊清單，使用 SDK 27.2。App Store Connect 已處理並選入 40 取代 39，保留使用者修訂的中英文文案。
 - 候選版未增加裝置版本上報或其他資料傳輸。沿用已發布的「不收集資料」標籤；中英文支援、行銷及隱私權網址均可開啟。
 - 兩個語言各承接 4 張 iPhone、2 張 iPad 截圖；中英文版本說明和中文關鍵字已讀回核對。審查聯絡欄位已帶入，未改動。發佈方式仍為審查通過後自動發佈。App Store Connect 停在「準備審查」，未提交、未上架；正式使用指南留待對應版本上架後同步發佈。
