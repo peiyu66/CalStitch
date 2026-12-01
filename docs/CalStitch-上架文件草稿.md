@@ -78,3 +78,31 @@ No CalStitch account is required. Rule sync uses the user’s private iCloud dat
 - 隱私標籤現行為「資料未收集」。依上架建置確認只有使用者的私人 iCloud 同步，沒有新增開發者或合作方可存取的資料流；檢查封存的隱私權資訊清單及 UserDefaults 申報。
 - 確認正式 CloudKit、iPhone 和 iPad 裝置支援與審查資料一致，並補齊兩個平台的截圖。展示使用虛構聯絡人及測試行事曆。
 - 重新核對候選版的出口合規：18 版的問卷不直接沿用。候選版使用 CloudKit 與系統 CryptoKit SHA-256 產生生日比對碼，仍須依候選封存、Apple 要求與地區核對；不據此自行調整設定或地區。參見 [Apple：加密出口合規](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/)。
+
+## 五、1.0.2（39）審查草稿（已新增供審查，未提交）
+
+- 已確認商店版本 1.0.2、建置 39。候選源自已安裝的 1.0.1（39），只調整商店版號，未改功能。
+- 中文關鍵字：農曆生日,節氣,重複行程,週期,行事曆規則,紀念日,祭祀,閏月,排程
+- 英文關鍵字已含 `schedule`，不重複加入。
+
+**中文｜此版本的新功能**
+
+- 編輯子規則時，頁首會顯示「立冬前3天」這類摘要。
+- 子規則可以跟隨父規則，也可以另選行事曆。若在 iPhone 和 iPad 都使用 CalStitch，請先更新兩台，再套用自選行事曆。
+- 單條套用、批次調整和生日匯入的進度提示更清楚。
+
+**English (U.S.) | What’s New**
+
+- See a live summary such as “3 days before Start of Winter” when editing a linked rule.
+- Linked rules can follow their parent’s calendar or use a different calendar. If you use CalStitch on both iPhone and iPad, update both before applying a separate calendar.
+- Clearer progress indicators when applying a rule, making batch changes, or importing birthdays.
+
+**App Review Notes 補充（英文草稿）**
+
+To test a separate calendar for a linked rule, use two writable test calendars. Apply a parent rule, add a linked rule, select the second calendar instead of following its parent, and preview before applying. Moving the parent should not change the linked rule’s separate calendar. Devices using an earlier incompatible build pause CalStitch rule sync when a separate calendar is in use. This does not pause calendar event sync provided by the calendar account. Both devices must use compatible builds to test rule sync with separate calendars.
+
+**已做與待做**
+
+- 1.0.2（39）分發封存已核對 Bundle ID、版號、正式 CloudKit 及隱私權資訊清單，使用 SDK 27.2。App Store Connect 已處理並選入 39。
+- 候選版未增加裝置版本上報或其他資料傳輸。沿用已發布的「不收集資料」標籤；中英文支援、行銷及隱私權網址均可開啟。
+- 兩個語言各承接 4 張 iPhone、2 張 iPad 截圖；中英文版本說明和中文關鍵字已讀回核對。審查聯絡欄位已帶入，未改動。發佈方式仍為審查通過後自動發佈。App Store Connect 停在「準備審查」，未提交、未上架；正式使用指南留待對應版本上架後同步發佈。
