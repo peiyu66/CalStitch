@@ -105,6 +105,56 @@ private struct LegacyRuleLedger: Codable {
         precondition(reverted.ledger.schema == 1 && reverted.ledger.rules.first { $0.id == own.id }?.rule.followsParentCalendar == true)
     }
 
+    @MainActor static func schemaNoticeContract(directory: URL) async throws {
+        let transport = MemoryTransport()
+        let sync = RuleCloudSync(transport: transport, stateURL: directory.appendingPathComponent("schema-notice"))
+        // Future records may change more than the schema number, including required fields.
+        let futureWire = Data(#"{"schema":4,"rules":"future representation"}"#.utf8)
+        do {
+            _ = try CloudRuleLedger.decodeCloudRecord(futureWire)
+            fatalError("A future format should request an update before decoding its payload")
+        } catch CloudRuleError.newerLedgerSchema {}
+        let malformedWire = Data(#"{"schema":"unknown","rules":[]}"#.utf8)
+        do {
+            _ = try CloudRuleLedger.decodeCloudRecord(malformedWire)
+            fatalError("A malformed format should not decode")
+        } catch is DecodingError {}
+
+        let current = try await sync.refresh()!
+        precondition(current.ledger.schema == 1)
+        var withOverride = Rule(name: "Fixture", kind: .gregorian, date: "", category: "Fixture", parent: UUID())
+        withOverride.usesOwnCalendar = true
+        var ledger = CloudRuleLedger(schema: 3, rules: [.init(rule: withOverride, destination: nil, prior: [])])
+        func setLedger() {
+            transport.accounts["A"] = .init(accountID: "A", version: Data([1]), ledger: ledger)
+        }
+        let wire = try JSONEncoder().encode(ledger)
+        let decoded = try CloudRuleLedger.decodeCloudRecord(wire)
+        precondition(decoded == ledger)
+        setLedger()
+        let supported = try await sync.refresh()!
+        precondition(supported.ledger == ledger)
+
+        ledger.schema = 2
+        setLedger()
+        do {
+            _ = try await sync.refresh()
+            fatalError("An inconsistent supported format should not suggest upgrading")
+        } catch CloudRuleError.invalidLedger {}
+        ledger.schema = 4
+        setLedger()
+        do {
+            _ = try await sync.refresh()
+            fatalError("An unsupported newer format should not become a usable session")
+        } catch CloudRuleError.newerLedgerSchema {}
+        precondition(transport.serial == 0)
+
+        ledger.schema = 3
+        setLedger()
+        let restored = try await sync.refresh()!
+        precondition(restored.ledger == ledger)
+    }
+
     @MainActor static func main() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CalStitchCloudFixture-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -120,6 +170,7 @@ private struct LegacyRuleLedger: Codable {
         } catch CloudRuleError.developmentRetired {}
 
         try await childCalendarContract(directory: directory)
+        try await schemaNoticeContract(directory: directory)
         let transport = MemoryTransport()
         let orderTransport = MemoryTransport()
         let orderA = RuleCloudSync(transport: transport, stateURL: directory.appendingPathComponent("order-a"),

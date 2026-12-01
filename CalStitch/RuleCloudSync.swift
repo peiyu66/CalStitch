@@ -149,6 +149,20 @@ struct OrphanProtection: Equatable {
 }
 
 struct CloudRuleLedger: Codable, Equatable {
+    private static let separateCalendarSchema = 3
+    private struct SchemaHeader: Decodable { let schema: Int }
+
+    static func decodeCloudRecord(_ data: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        // Recognize a newer format even if its payload cannot be decoded by this build.
+        try checkSupportedSchema(decoder.decode(SchemaHeader.self, from: data).schema)
+        return try decoder.decode(Self.self, from: data)
+    }
+
+    private static func checkSupportedSchema(_ schema: Int) throws {
+        guard schema <= separateCalendarSchema else { throw CloudRuleError.newerLedgerSchema }
+    }
+
     var schema = 1
     var rules: [CloudRuleEnvelope] = []
     var pending: [CloudRuleOperation] = []
@@ -168,12 +182,13 @@ struct CloudRuleLedger: Codable, Equatable {
         // checks before they can erase an explicit child destination.
         if rules.contains(where: { $0.rule.usesOwnCalendar == true })
             || pending.contains(where: { $0.upserts.contains { $0.rule.usesOwnCalendar == true } }) {
-            return 3
+            return Self.separateCalendarSchema
         }
         return pending.contains { $0.plan?.movedRuleIDs != nil } ? 2 : 1
     }
 
     fileprivate func validate() throws {
+        try Self.checkSupportedSchema(schema)
         guard schema == requiredSchema, Set(rules.map(\.id)).count == rules.count,
               Set(pending.map(\.id)).count == pending.count,
               Set(rules.map(\.id)).isDisjoint(with: tombstones),
@@ -257,7 +272,7 @@ func takeoverReturnsToRuleList(_ operation: CloudRuleOperation?, acknowledged: C
 }
 
 enum CloudRuleError: LocalizedError {
-    case birthdayAlreadyMatched, calendarChoiceNeedsIdleLedger
+    case birthdayAlreadyMatched, calendarChoiceNeedsIdleLedger, newerLedgerSchema
     case developmentRetired, unavailable, accountChanged, conflict, ruleDeleted, reserved, interruptedRequired, notOwner, invalidLedger, tooLarge, journalPending, legacyAccountMismatch
 
     var errorDescription: String? {
@@ -272,6 +287,7 @@ enum CloudRuleError: LocalizedError {
         case .reserved: L10n.text("這個範圍有待完成的操作。", "An operation in this scope is still pending.")
         case .interruptedRequired: L10n.text("只有因中斷而凍結的操作可以手動接手。", "Only a frozen interrupted operation can be taken over.")
         case .notOwner: L10n.text("這台裝置沒有此操作的寫入資格。", "This device no longer has write permission for this operation.")
+        case .newerLedgerSchema: L10n.text("iCloud 的規則資料由較新版的 CalStitch 儲存。請更新這台裝置上的 CalStitch，再同步規則。", "Your iCloud rules were saved by a newer version of CalStitch. Update CalStitch on this device to sync your rules.")
         case .invalidLedger: L10n.text("無法驗證 iCloud 規則資料。行事曆未修改。", "The iCloud rule data could not be verified. Your calendar was not changed.")
         case .tooLarge: L10n.text("同步紀錄已達容量上限。行事曆未修改。", "The rule sync ledger is full. Your calendar was not changed.")
         case .journalPending: L10n.text("這台裝置還有尚未確認的操作。", "This device has an operation that has not yet been confirmed.")
@@ -835,7 +851,7 @@ enum CloudRuleError: LocalizedError {
         guard let size, size <= Self.maxLedgerBytes else { throw CloudRuleError.tooLarge }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count <= Self.maxLedgerBytes else { throw CloudRuleError.tooLarge }
-        let ledger = try JSONDecoder().decode(CloudRuleLedger.self, from: data)
+        let ledger = try CloudRuleLedger.decodeCloudRecord(data)
         return .init(accountID: accountID, version: systemFields(record), ledger: ledger, changeTag: record.recordChangeTag,
                      modificationDate: record.modificationDate)
     }
