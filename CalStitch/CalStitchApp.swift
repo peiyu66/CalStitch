@@ -736,6 +736,51 @@ private enum PadRuleColumn {
     }
 }
 
+/// Keep the iPad actions in reading order, moving only the items that no longer fit.
+private struct PadToolbarLayout: Layout {
+    private let horizontalSpacing: CGFloat = 14
+    private let verticalSpacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, maxWidth: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = arrange(subviews, maxWidth: bounds.width)
+        for (subview, frame) in zip(subviews, layout.frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var contentWidth: CGFloat = 0
+
+        for subview in subviews {
+            let naturalSize = subview.sizeThatFits(.unspecified)
+            let size = naturalSize.width > maxWidth
+                ? subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+                : naturalSize
+            if x > 0 && x + horizontalSpacing + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if x > 0 { x += horizontalSpacing }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width
+            rowHeight = max(rowHeight, size.height)
+            contentWidth = max(contentWidth, x)
+        }
+
+        return (CGSize(width: maxWidth.isFinite ? maxWidth : contentWidth, height: y + rowHeight), frames)
+    }
+}
+
 private struct RulesHome: View {
     @StateObject private var calendar = CalendarIntegration()
     @State private var cloud = RuleCloudSync()
@@ -1257,10 +1302,7 @@ private struct RulesHome: View {
                     .frame(maxWidth: PadRuleColumn.maxWidth)
                     .frame(maxWidth: .infinity)
                 } header: {
-                    ViewThatFits(in: .horizontal) {
-                        padTools(horizontal: true) { proxy.scrollTo(RuleListScrollAnchor.top, anchor: .top) }
-                        padTools(horizontal: false) { proxy.scrollTo(RuleListScrollAnchor.top, anchor: .top) }
-                    }
+                    padTools { proxy.scrollTo(RuleListScrollAnchor.top, anchor: .top) }
                     .padding(.horizontal, PadRuleColumn.listPadding)
                     .frame(maxWidth: PadRuleColumn.maxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
@@ -1272,11 +1314,8 @@ private struct RulesHome: View {
         .accessibilityIdentifier("ipad-rule-detail")
     }
 
-    private func padTools(horizontal: Bool, scrollToTop: @escaping () -> Void) -> some View {
-        let layout = horizontal
-            ? AnyLayout(HStackLayout(spacing: 14))
-            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        return layout {
+    private func padTools(scrollToTop: @escaping () -> Void) -> some View {
+        PadToolbarLayout {
             groupExpansionButton(for: visibleRootRules.filter(padGroup.includes), scrollToTop: scrollToTop)
             Button { isShowingBatch = true } label: {
                 Label(L10n.text("批次調整", "Batch Edit"), systemImage: "checklist")
@@ -1301,15 +1340,13 @@ private struct RulesHome: View {
             }
         }
         .font(.subheadline.weight(.semibold))
-        .buttonStyle(PadToolButtonStyle(horizontal: horizontal))
+        .buttonStyle(PadToolButtonStyle())
     }
 
     private struct PadToolButtonStyle: ButtonStyle {
-        let horizontal: Bool
-
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
-                .fixedSize(horizontal: horizontal, vertical: !horizontal)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .opacity(configuration.isPressed ? 0.55 : 1)
